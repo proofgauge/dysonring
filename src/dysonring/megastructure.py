@@ -133,35 +133,33 @@ def rpm_comfort(rpm: float) -> str:
 def coriolis_drop(omega: float, radius_m: float, drop_m: float, n: int = 60) -> dict:
     """Ball released from rest (co-rotating) at height drop_m above the inner floor.
 
-    Integrated in the rotating frame with centrifugal + Coriolis acceleration.
-    Returns the trajectory (spin-axis plane coordinates, metres) and lateral deflection.
+    The inertial trajectory is (omega * r0 * t, -r0). Sample that line up
+    to its exact intersection with the cylinder and transform back into the
+    rotating frame. Deflection is a signed arc, including complete turns.
     """
+    if not all(math.isfinite(v) for v in (omega, radius_m, drop_m)):
+        raise ValueError("rotation, radius and height must be finite")
+    if omega == 0 or not 0 <= drop_m < radius_m or n < 2:
+        raise ValueError("need rotation, 0 <= drop_m < radius_m and at least two samples")
     r0 = radius_m - drop_m
-    pos = np.array([0.0, -r0])
-    vel = np.zeros(2)
-    g_floor = omega * omega * radius_m
-    t_est = math.sqrt(2.0 * drop_m / g_floor)
-    dt = t_est / (n * 4)
-    path = [pos.copy()]
-    t = 0.0
-    for _ in range(n * 40):
-        def acc(p, v):
-            # centrifugal omega^2 r ; Coriolis -2 omega x v with omega = +z
-            return omega * omega * p + np.array([2.0 * omega * v[1], -2.0 * omega * v[0]])
-
-        a1 = acc(pos, vel)
-        # semi-implicit Euler
-        vel = vel + a1 * dt
-        pos = pos + vel * dt
-        t += dt
-        path.append(pos.copy())
-        if np.linalg.norm(pos) >= radius_m:
-            break
-    pts = np.array(path)
-    # rotate so the release point is straight "up" (negative y) and measure along-floor deflection
-    ang = np.arctan2(pts[-1, 0], -pts[-1, 1])
-    deflection = radius_m * ang
-    return {"path": pts, "time_s": t, "deflection_m": float(deflection), "impact_speed_m_s": float(np.linalg.norm(vel))}
+    chord = math.sqrt(drop_m * (2 * radius_m - drop_m))
+    time_s = chord / (abs(omega) * r0)
+    times = np.linspace(0, time_s, n)
+    u = omega * times
+    lag = np.arctan(u) - u
+    # Avoid subtracting nearly equal angles for a small drop.
+    small = np.abs(u) < 1e-3
+    x = u[small]
+    lag[small] = x**3 * (-1/3 + x*x * (1/5 - x*x / 7))
+    radius = r0 * np.hypot(1, u)
+    path = np.column_stack((radius * np.sin(lag), -radius * np.cos(lag)))
+    return {
+        "path": path,
+        "times_s": times,
+        "time_s": time_s,
+        "deflection_m": float(radius_m * lag[-1]),
+        "impact_speed_m_s": abs(omega) * chord,
+    }
 
 
 def coriolis_deflection_approx(omega: float, radius_m: float, drop_m: float) -> float:

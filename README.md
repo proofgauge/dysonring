@@ -9,7 +9,7 @@ CPU-only, pure Python + NumPy + Pillow, MIT licensed.
 ## What it simulates
 
 - **Dyson swarm / Matrioshka brain** — solar flux `I(r) = L☉ / (4π r²)`, collector count, captured power (GW → YW), the **Kardashev index** `K = (log₁₀ P[W] − 6) / 10`, the Mercury-mass disassembly budget, and multi-shell blackbody radiator temperatures from Stefan–Boltzmann (both faces radiating). The Landauer limit `P / (k_B T ln 2)` gives the compute ceiling of each cascade shell.
-- **O'Neill cylinder** — centrifugal artificial gravity `g = ω² R`, rim speed `v = ω R`, RPM comfort envelope (≤ 2 RPM comfortable), the Coriolis ball-drop arc integrated in the rotating frame (centrifugal + Coriolis), and thin-shell hoop stress `σθ = ρ v²` against carbon-fibre / graphene strength.
+- **O'Neill cylinder** — centrifugal artificial gravity `g = ω² R`, rim speed `v = ω R`, RPM comfort envelope (≤ 2 RPM comfortable), the Coriolis ball-drop arc transformed from exact inertial motion, and thin-shell hoop stress `σθ = ρ v²` against carbon-fibre / graphene strength.
 - **Orbital ring** — super-orbital active rotor speed `v_r = v_orb √(1 + load)` versus orbital speed, skyhook tether stress `σ ≈ ρ g L`, and the launch Δv saved by riding the ring instead of a rocket.
 - **Mars space elevator** — areostationary radius from Mars' sidereal day, the effective-potential rise from Pavonis Mons to areostationary orbit, the tether taper ratio `exp(ΔΦ / (σ/ρ))` for Zylon, Kevlar and graphene, peak tether tension and payload Δv savings.
 - **Statite sunshade** — radiation-pressure lightness `β`, shade area needed to trim 1.8 % of Earth's insolation, and the swarm mass at 1.5 g/m².
@@ -72,6 +72,19 @@ pip install -e ".[dev]"
 pytest
 ruff check .
 ```
+
+## Check a rotating habitat drop
+
+```bash
+python -m dysonring analyze --preset oneill-cylinder-1g --radius 1 --curves -o build/drop.json
+python -m pytest -q tests/test_drop.py
+```
+
+The default habitat releases a ball 2,400 m above the floor of a 4 km cylinder. A radius override keeps that 60% height fraction so the release point remains inside the habitat. At 1 km radius and automatic 1 g spin, expect a 600 m drop, 23.13765 s to contact and about 90.761 m/s of floor-relative impact speed.
+
+The model assumes vacuum, uniform rotation and release from rest relative to the cylinder. For a release radius r and angular speed ω the inertial path is (ωrt, −r). The first floor contact satisfies (ωrt)² + r² = R². The export includes matching `drop.times_s` and rotating-frame `drop.xy_m` samples through that exact instant.
+
+`coriolis_deflection_m` is the signed, unwrapped floor arc. Negative means lagging a positive spin. The older small-height approximation is a magnitude and is inaccurate for the default large drop. Use `coriolis_drop` directly to vary height independently. A release on the axis would never reach the floor.
 
 ## License
 

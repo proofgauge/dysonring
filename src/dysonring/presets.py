@@ -78,10 +78,21 @@ def list_presets() -> list[Preset]:
 
 def with_overrides(p: Preset, coverage_pct=None, radius_km=None, rpm=None, strength_gpa=None) -> Preset:
     kw = {}
+    for value in (coverage_pct, radius_km, rpm, strength_gpa):
+        if value is not None and not math.isfinite(value):
+            raise ValueError("overrides must be finite")
+    if radius_km is not None and radius_km <= 0:
+        raise ValueError("radius must be positive")
+    if rpm is not None and rpm < 0:
+        raise ValueError("RPM must be nonnegative")
     if coverage_pct is not None:
         kw["coverage_pct"] = float(coverage_pct)
     if radius_km is not None:
         kw["radius_km"] = float(radius_km)
+        if p.kind == "cylinder":
+            # Preserve the preset's fractional height, including for R < 2.4 km.
+            height = p.params["drop_m"] * radius_km / p.radius_km
+            kw["params"] = {**p.params, "drop_m": height}
     if rpm is not None and rpm > 0:
         kw["rpm"] = float(rpm)
     if strength_gpa is not None:
@@ -159,7 +170,7 @@ def _cylinder(p: Preset) -> Analysis:
     drop = mg.coriolis_drop(omega, R, p.params["drop_m"])
     mass = mg.cylinder_mass_kg(R, p.params["length_km"] * 1e3, p.params["areal_density"])
     power = 1.4e3 * (2.0 * math.pi * R * p.params["length_km"] * 1e3) * 0.5  # sunlight through windows ~ Earth insolation
-    rpms = np.linspace(0.05, 3.0, 120)
+    rpms = np.linspace(0.0, max(3.0, rpm * 1.1), 120)
     gs = np.array([mg.artificial_gravity(x * 2 * math.pi / 60, R) / mg.G0 for x in rpms])
     hs = np.array([mg.rim_speed(x * 2 * math.pi / 60, R) for x in rpms])
     curves = {"x": rpms, "xlabel": "Rotation rate (RPM)", "left": ("Spin gravity (g)", gs),
@@ -176,6 +187,9 @@ def _cylinder(p: Preset) -> Analysis:
         "drop_time_s": drop["time_s"], "habitat_mass_kg": mass, "window_solar_power_w": power,
         "comfort": mg.rpm_comfort(rpm),
     }
+    m["impact_speed_m_s"] = drop["impact_speed_m_s"]
+    p = replace(p, title=f"O'Neill Cylinder · {g / mg.G0:.3g} g",
+                tagline=f"{p.radius_km:g} km radius · {p.params['length_km']:g} km long · {rpm:.3g} RPM")
     k = mg.kardashev_index(power)
     return Analysis(p, p.kind, k, power, stress, 294.0, mass, status, m, curves)
 
@@ -331,6 +345,10 @@ def telemetry(a: Analysis) -> dict:
 
 def analysis_json(a: Analysis) -> dict:
     out = telemetry(a)
+    if a.kind == "cylinder":
+        m = a.metrics
+        drop = mg.coriolis_drop(m["omega_rad_s"], m["radius_km"] * 1e3, m["drop_height_m"])
+        out["drop"] = {"times_s": drop["times_s"].tolist(), "xy_m": drop["path"].tolist()}
     c = a.curves
     out["curves"] = {"x": [float(x) for x in c["x"]], "xlabel": c["xlabel"],
                      c["left"][0]: [float(y) for y in c["left"][1]],
