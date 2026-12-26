@@ -323,7 +323,7 @@ def _scene_cylinder(img, a: Analysis, box, s, progress, spin):
         yr = p[0] * sa + p[1] * ca
         scr.append((ix + xr * scale, iy + yr * scale))
     m = max(2, int(len(scr) * min(1.0, progress * 1.2)))
-    d.line([(ix, iy - (R_m - a.preset.params["drop_m"]) * scale), (ix, iy + ir)], fill=(60, 70, 95), width=1)
+    d.line([(ix, iy - (R_m - a.preset.params["drop_m"]) * scale), (ix, iy - ir)], fill=(60, 70, 95), width=1)
     _glow(img, lambda dd: dd.line(scr[:m], fill=AMBER, width=int(2 * s) + 1), 3 * s)
     d = ImageDraw.Draw(img)
     d.line(scr[:m], fill=(255, 210, 120), width=max(1, int(1.8 * s)))

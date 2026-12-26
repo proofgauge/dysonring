@@ -138,8 +138,8 @@ def test_renderer_frames(key):
 
 def test_proof_sheet(tmp_path):
     out = render_proof_sheet(tmp_path / "sheet.png")
-    im = Image.open(out)
-    assert im.size[0] > 2000 and im.size[1] > 1000
+    with Image.open(out) as im:
+        assert im.size[0] > 2000 and im.size[1] > 1000
 
 
 def test_demo_frames():
@@ -160,10 +160,11 @@ def test_cli_list_analyze_render(tmp_path, capsys):
     png = tmp_path / "r.png"
     assert main(["render", "--preset", "orbital-ring-earth", "--coverage", "3", "-o", str(png),
                  "--width", "640", "--height", "400"]) == 0
-    assert Image.open(png).size == (640, 400)
+    with Image.open(png) as image:
+        assert image.size == (640, 400)
     assert main(["demo", "-o", str(tmp_path / "d.gif")]) == 0
-    gif = Image.open(tmp_path / "d.gif")
-    assert gif.size == (480, 270) and gif.n_frames > 10
+    with Image.open(tmp_path / "d.gif") as gif:
+        assert gif.size == (480, 270) and gif.n_frames > 10
     assert (tmp_path / "d.gif").stat().st_size < 8_000_000
 
 
@@ -194,8 +195,10 @@ def test_studio_http_endpoints():
         assert "curves" in js
         tel = json.loads(urllib.request.urlopen(base + "/api/analyze?preset=mercury-dyson-swarm").read())
         assert tel["kardashev_index"] > 1.5
-        with pytest.raises(urllib.error.HTTPError):
+        with pytest.raises(urllib.error.HTTPError) as exc:
             urllib.request.urlopen(base + "/api/analyze?preset=bad")
+        with exc.value as response:
+            assert response.code == 400
     finally:
         server.shutdown()
         server.server_close()

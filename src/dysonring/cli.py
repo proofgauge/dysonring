@@ -55,13 +55,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command in ("analyze", "render"):
+        try:
+            a = analyze(args.preset, **_kw(args))
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.command == "list":
         for p in list_presets():
             print(f"{p.key:24s} | {p.kind:10s} | {p.material:12s} | {p.title}")
         return 0
     if args.command == "render":
-        a = analyze(args.preset, **_kw(args))
         img = render_frame(a, args.width, args.height)
         out = Path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -69,7 +74,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Rendered PNG: {out} ({args.width}x{args.height}) {json.dumps(telemetry(a))}")
         return 0
     if args.command == "analyze":
-        a = analyze(args.preset, **_kw(args))
         data = analysis_json(a) if args.curves else telemetry(a)
         text = json.dumps(data, indent=1)
         if args.output:
