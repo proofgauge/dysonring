@@ -47,6 +47,28 @@ dysonring studio --port 8765
 
 `render` and `analyze` accept `--coverage` (%), `--radius` (km), `--rpm` and `--strength` (GPa) overrides.
 
+## Match a chart to its exported values
+
+```bash
+dysonring analyze --preset statite-sunshade-l1 --coverage 1.8 --curves -o shade.json
+python -m pytest tests/test_curve_markers.py
+```
+
+In each chart with a selected operating point, `curves.marker_index` is
+the zero-based position of `curves.marker` in `curves.x`. Read both series
+at that index. The grid includes the selected value and can extend beyond
+the original range. Read the exported axis to determine the
+sample count. The thermal cascade has discrete shells and no marker.
+
+The example reports 2.20423 million km² and 3.30635 Mt. To check the
+units, multiply the area in m² by the local flux in W/m² and compare
+with `intercepted_power_w`. Both curves use the same projection at the
+assumed distance. This is an ideal geometric estimate. The model leaves
+orbital stability, deployment and climate response out of scope.
+
+Coverage must be greater than zero and at most 100 percent. The logarithmic
+power index is undefined at zero. Material strength must be positive.
+
 ## Studio
 
 `dysonring studio` serves a dark local web UI at `http://127.0.0.1:8765` with a preset selector and sliders for swarm coverage (%), radius (km), rotation RPM and material strength (GPa), plus one-click PNG and JSON export.

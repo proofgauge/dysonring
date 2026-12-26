@@ -85,7 +85,11 @@ def with_overrides(p: Preset, coverage_pct=None, radius_km=None, rpm=None, stren
         raise ValueError("radius must be positive")
     if rpm is not None and rpm < 0:
         raise ValueError("RPM must be nonnegative")
+    if strength_gpa is not None and strength_gpa <= 0:
+        raise ValueError("material strength must be positive")
     if coverage_pct is not None:
+        if not 0 < coverage_pct <= 100:
+            raise ValueError("coverage must be above zero and at most 100 percent")
         kw["coverage_pct"] = float(coverage_pct)
     if radius_km is not None:
         kw["radius_km"] = float(radius_km)
@@ -118,9 +122,15 @@ def _strength_pa(p: Preset) -> float:
     return p.strength_gpa * 1e9
 
 
+def _sweep(low: float, high: float, marker: float, n: int = 120) -> np.ndarray:
+    """Include the exact operating point, even outside the default plot range."""
+    axis = np.linspace(min(low, marker), max(high, marker), n)
+    return np.unique(np.append(axis, marker))
+
+
 def _swarm(p: Preset) -> Analysis:
     r = p.radius_km * 1e3
-    cov = min(max(p.coverage_pct, 0.01), 100.0) / 100.0
+    cov = p.coverage_pct / 100.0
     flux = mg.solar_flux(r)
     power = cov * mg.L_SUN
     n = mg.collector_count(r, cov, p.params["collector_area_m2"])
@@ -128,13 +138,14 @@ def _swarm(p: Preset) -> Analysis:
     t_eq = (flux / mg.SIGMA_SB) ** 0.25  # absorber facing the Sun, radiating from one side? -> use both
     t_col = (flux / (2.0 * mg.SIGMA_SB)) ** 0.25
     k = mg.kardashev_index(power)
-    covs = np.linspace(0.001, 1.0, 120)
+    xs = _sweep(0.1, 100.0, p.coverage_pct)
+    covs = xs / 100.0
     curves = {
-        "x": covs * 100.0,
+        "x": xs,
         "xlabel": "Swarm coverage (% of sky)",
         "left": ("Kardashev index K", np.array([mg.kardashev_index(c * mg.L_SUN) for c in covs])),
         "right": ("Captured power (YW)", covs * mg.L_SUN / 1e24),
-        "marker": cov * 100.0,
+        "marker": p.coverage_pct,
     }
     # spin-stabilised collector film: rim speed ~0.5% of orbital speed keeps the film flat
     v_orb = mg.orbital_speed(1.32712440018e20, r)
@@ -154,6 +165,7 @@ def _swarm(p: Preset) -> Analysis:
         "blackbody_normal_k": t_eq,
         "orbital_speed_km_s": mg.orbital_speed(1.32712440018e20, r) / 1e3,
     }
+    p = replace(p, tagline=f"{r / mg.AU:.4g} AU · {p.coverage_pct:g}% of solar output · Mercury feedstock")
     return Analysis(p, p.kind, k, power, stress, t_col, mass, status, m, curves)
 
 
@@ -170,7 +182,7 @@ def _cylinder(p: Preset) -> Analysis:
     drop = mg.coriolis_drop(omega, R, p.params["drop_m"])
     mass = mg.cylinder_mass_kg(R, p.params["length_km"] * 1e3, p.params["areal_density"])
     power = 1.4e3 * (2.0 * math.pi * R * p.params["length_km"] * 1e3) * 0.5  # sunlight through windows ~ Earth insolation
-    rpms = np.linspace(0.0, max(3.0, rpm * 1.1), 120)
+    rpms = _sweep(0.0, max(3.0, rpm * 1.1), rpm)
     gs = np.array([mg.artificial_gravity(x * 2 * math.pi / 60, R) / mg.G0 for x in rpms])
     hs = np.array([mg.rim_speed(x * 2 * math.pi / 60, R) for x in rpms])
     curves = {"x": rpms, "xlabel": "Rotation rate (RPM)", "left": ("Spin gravity (g)", gs),
@@ -206,12 +218,13 @@ def _ring(p: Preset) -> Analysis:
     stress = rho * g_alt * alt * 0.97
     towers = p.params["towers"]
     power = 5.0e11  # 500 GW orbital industry / launch throughput power draw
-    alts = np.linspace(80.0, 2000.0, 120)
+    alts = _sweep(80.0, 2000.0, p.radius_km)
+    p = replace(p, title=f"Earth Orbital Ring · {p.radius_km:g} km")
     rr = mg.R_EARTH + alts * 1e3
     vo = np.sqrt(mg.G_EARTH / rr) / 1e3
     vr = vo * math.sqrt(1 + load)
     curves = {"x": alts, "xlabel": "Ring altitude (km)", "left": ("Orbital speed (km/s)", vo),
-              "right": ("Rotor speed (km/s)", vr), "marker": alt / 1e3}
+              "right": ("Rotor speed (km/s)", vr), "marker": p.radius_km}
     mass = p.params["ring_mass_kg"]
     dv_save = v_orb / 1e3
     ok = stress < _strength_pa(p)
@@ -235,7 +248,9 @@ def _elevator(p: Preset) -> Analysis:
     taper = mg.taper_ratio(dphi, strength, rho)
     # counterweight extends beyond sync; peak tension at synchronous altitude equals design strength
     peak = strength
-    alts = np.linspace(0.0, (r_sync - mg.R_MARS) / 1e3 * 1.6, 160)
+    sync_km = (r_sync - mg.R_MARS) / 1e3
+    p = replace(p, tagline=f"Areostationary tether ({sync_km:,.0f} km) · counterweight · climbing capsule")
+    alts = _sweep(0.0, sync_km * 1.6, sync_km, 160)
     rr = mg.R_MARS + alts * 1e3
 
     def phi(r):
@@ -264,22 +279,25 @@ def _elevator(p: Preset) -> Analysis:
 
 
 def _statite(p: Preset) -> Analysis:
-    shade = min(max(p.coverage_pct, 0.01), 20.0) / 100.0
+    shade = p.coverage_pct / 100.0
     r_l1 = mg.AU * (1.0 - mg.L1_SUN_EARTH_FRACTION)
     # statites park sunward of L1 where lightness offsets the L1 offset
     r = r_l1 - 1.5e9
-    area = shade * math.pi * mg.R_EARTH**2 * (r / mg.AU) ** 2
+    projected_area = math.pi * mg.R_EARTH**2 * (r / mg.AU) ** 2
+    area = shade * projected_area
     dens = p.params["areal_density"]
     mass = area * dens
     beta = mg.statite_lightness(dens, r, p.params["reflectivity"])
     intercepted = shade * mg.L_SUN * (mg.R_EARTH / (2 * mg.AU)) ** 2
     flux = mg.solar_flux(r)
     t = ((1 - p.params["reflectivity"]) * flux / (2 * mg.SIGMA_SB)) ** 0.25
-    xs = np.linspace(0.1, 5.0, 120)
+    xs = _sweep(0.1, 5.0, p.coverage_pct)
+    areas = xs / 100 * projected_area
     curves = {"x": xs, "xlabel": "Insolation trimmed (%)",
-              "left": ("Shade area (million km²)", xs / 100 * math.pi * mg.R_EARTH**2 / 1e12),
-              "right": ("Swarm mass (Mt)", xs / 100 * math.pi * mg.R_EARTH**2 * dens / 1e9),
-              "marker": shade * 100}
+              "left": ("Shade area (million km²)", areas / 1e12),
+              "right": ("Swarm mass (Mt)", areas * dens / 1e9),
+              "marker": p.coverage_pct}
+    p = replace(p, tagline=f"Projected sail area sunward of L1 · {p.coverage_pct:g}% of incident power")
     power = intercepted
     m = {
         "insolation_reduction_pct": shade * 100, "statite_radius_au": r / mg.AU,
@@ -292,7 +310,7 @@ def _statite(p: Preset) -> Analysis:
 
 
 def _matrioshka(p: Preset) -> Analysis:
-    frac = min(max(p.coverage_pct, 1.0), 100.0) / 100.0
+    frac = p.coverage_pct / 100.0
     power = frac * mg.L_SUN
     temps = tuple(p.params["temps_k"])
     shells = mg.matrioshka_cascade(power, temps)
@@ -321,7 +339,16 @@ _DISPATCH = {"swarm": _swarm, "cylinder": _cylinder, "ring": _ring, "elevator": 
 
 def analyze(key: str, coverage_pct=None, radius_km=None, rpm=None, strength_gpa=None) -> Analysis:
     p = with_overrides(get_preset(key), coverage_pct, radius_km, rpm, strength_gpa)
-    return _DISPATCH[p.kind](p)
+    try:
+        with np.errstate(over="raise", divide="raise", invalid="raise"):
+            result = _DISPATCH[p.kind](p)
+        values = (result.curves["x"], result.curves["left"][1], result.curves["right"][1])
+        if not all(np.isfinite(arr).all() for arr in values):
+            raise ValueError("curve outside the finite range")
+        telemetry(result)
+        return result
+    except ArithmeticError as exc:
+        raise ValueError("parameters exceed the numeric range of this preset") from exc
 
 
 def _clean(v):
@@ -329,7 +356,9 @@ def _clean(v):
         return {k: _clean(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
         return [_clean(x) for x in v]
-    if isinstance(v, (np.floating,)):
+    if isinstance(v, (float, np.floating)):
+        if not math.isfinite(v):
+            raise ValueError("telemetry outside the finite range")
         return float(v)
     return v
 
@@ -339,8 +368,8 @@ def telemetry(a: Analysis) -> dict:
            "kardashev_index": a.kardashev, "power_w": a.power_w, "power": mg.format_power(a.power_w),
            "peak_stress_gpa": a.peak_stress_pa / 1e9, "shell_temp_k": a.shell_temp_k,
            "mass_kg": a.mass_kg, "status": a.status}
-    out.update(_clean(a.metrics))
-    return out
+    out.update(a.metrics)
+    return _clean(out)
 
 
 def analysis_json(a: Analysis) -> dict:
@@ -353,4 +382,7 @@ def analysis_json(a: Analysis) -> dict:
     out["curves"] = {"x": [float(x) for x in c["x"]], "xlabel": c["xlabel"],
                      c["left"][0]: [float(y) for y in c["left"][1]],
                      c["right"][0]: [float(y) for y in c["right"][1]]}
+    if c["marker"] is not None:
+        out["curves"]["marker"] = float(c["marker"])
+        out["curves"]["marker_index"] = int(np.searchsorted(c["x"], c["marker"]))
     return out
